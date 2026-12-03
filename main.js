@@ -566,7 +566,9 @@ module.exports = class BasesColors extends Plugin {
     const text = s.pillsEnabled ? pillText(el) : '';
     const single = isSingle(el);
     const holder = text ? (el.matches('[data-property], [data-property-key]') ? el : el.closest('[data-property], [data-property-key]')) : null;
-    const raw = holder ? (holder.getAttribute('data-property') || holder.getAttribute('data-property-key') || '') : '';
+    let raw = holder ? (holder.getAttribute('data-property') || holder.getAttribute('data-property-key') || '') : '';
+    // List view doesn't say which property a value belongs to, so look it up in the note's properties
+    if (text && !raw) raw = this.listProp(el, text);
     // File details (name, path, folder...) are not property values; leave card titles and file names alone
     if (text && !(single && /^file\./i.test(raw))) {
       const m = this.getPillMap();
@@ -591,6 +593,21 @@ module.exports = class BasesColors extends Plugin {
     } else {
       this.clearPill(el);
     }
+  }
+
+  // In List view, the property a value belongs to: the note's property that holds this value
+  listProp(el, text) {
+    const item = el.closest('.bases-list-item');
+    const link = item && item.querySelector('.internal-link[data-href]');
+    if (!link || !this.app) return '';
+    const href = link.getAttribute('data-href');
+    const mc = this.app.metadataCache;
+    const file = this.app.vault.getAbstractFileByPath(href) || mc.getFirstLinkpathDest(href, '');
+    const cache = file && mc.getFileCache(file);
+    const fm = cache && cache.frontmatter;
+    if (!fm) return '';
+    const want = valueKey(text);
+    return Object.keys(fm).find((k) => asArray(fm[k]).some((v) => valueKey(String(v).replace(/^#(?=\S)/, '')) === want)) || '';
   }
 
   clearPill(el) {
