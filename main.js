@@ -30,14 +30,29 @@ const DEFAULTS = {
   // Property/tag colors: the value pills (like Client or Owner) in Bases views and note properties
   pillsEnabled: true,
   pillAuto: true, // give every value a consistent color based on its text
+  pillAutoSingle: false, // also give single text values (not lists) an automatic color; custom colors always apply
   pillColors: [], // custom colors: [{ prop, value, color }]; empty prop = any property
   pillProps: true, // also color pills in the Properties panel at the top of notes
   pillShape: true, // compact pill shape instead of the theme's default
 };
 
-// Pills in Bases views (tables use multi-select pills; Cards, Kanban and List views use value-list elements)
-const PILL_SEL = '.multi-select-pill, .bases-cards-line .value-list-element, .bases-kanban-card-line .value-list-element, .bases-list-property .value-list-element';
-const PROP_PILL_SEL = '.metadata-property .multi-select-pill';
+// Values that can be colored in Bases views:
+// - List values: tables use multi-select pills; Cards, Kanban and List views use value-list elements
+//   (skipping ones that only wrap a tag, which is colored itself)
+// - Tags, which Bases draws as tag links instead of pills
+// - Single values (a Text property, or a formula giving text): Obsidian puts the text straight into the
+//   card line, list value or table cell, with no pill around it
+const LIST_SEL = '.multi-select-pill, .bases-cards-line .value-list-element:not(:has(a.tag)), .bases-kanban-card-line .value-list-element:not(:has(a.tag)), .bases-list-property .value-list-element:not(:has(a.tag))';
+const TAG_SEL = '.bases-cards-line a.tag, .bases-kanban-card-line a.tag, .bases-list-property a.tag, .bases-table-cell a.tag';
+const SINGLE_SEL = '.bases-cards-line:not(:has(*)), .bases-kanban-card-line:not(:has(*)), .bases-list-property .bases-rendered-value[data-property-type="text"]:not(:has(*)), .bases-table-cell .metadata-input-longtext, .bases-td > .bases-rendered-value:not(:has(*))';
+const PILL_SEL = [LIST_SEL, TAG_SEL, SINGLE_SEL].join(', ');
+// The Properties panel at the top of notes: list and tag pills, and single text values
+const PROP_PILL_SEL = '.metadata-property .multi-select-pill, .metadata-property .metadata-input-longtext';
+// Anything that might be one of the above, for spotting changes quickly (the exact selectors decide)
+const ANY_PILL = '.multi-select-pill, .value-list-element, a.tag, .metadata-input-longtext, .bases-rendered-value, .bases-cards-line, .bases-kanban-card-line';
+const isSingle = (el) => !el.classList.contains('multi-select-pill') && !el.classList.contains('value-list-element') && !el.classList.contains('tag');
+// A property name as settings and the screen both write it: "note.Priority" and "priority" are the same
+const propKey = (p) => String(p || '').trim().toLowerCase().replace(/^note\./, '');
 // Cards/rows in each view type ("[draggable]" skips the invisible sizing card in Cards view)
 const VIEW_TYPES = { kanban: 'Kanban', cards: 'Cards', table: 'Table', list: 'List' };
 const ITEM_SEL = '.bases-kanban-card, .bases-cards-item[draggable], .bases-tbody > .bases-tr, .bases-list-item';
@@ -109,7 +124,11 @@ const realColor = (c) => {
 const nextColor = (used) => THEME_COLORS.find((c) => !used.includes(c)) || THEME_COLORS[used.length % THEME_COLORS.length];
 // A pill's background and readable text color
 const pillPaint = (c) => ({ bg: cssColor(c), fg: textOn(realColor(c)) });
-const pillText = (el) => ((el.querySelector('.multi-select-pill-content') || el).textContent || '').trim();
+// A value's text; tags drop their "#" so "#work" and "work" match
+const pillText = (el) => ((el.querySelector('.multi-select-pill-content') || el).textContent || '').trim().replace(/^#(?=\S)/, '');
+// How values are matched to custom colors: like rules, ignoring capitalization and emoji
+// (a value that is only emoji keeps them, so it can still have its own color)
+const valueKey = (v) => norm(v) || String(v || '').trim().toLowerCase();
 
 // Due-date states, strongest first
 const DATE_STATES = ['koh-overdue', 'koh-today', 'koh-soon'];
@@ -265,11 +284,7 @@ module.exports = class BasesColors extends Plugin {
     document.querySelectorAll('.koh-badges').forEach((el) => el.remove());
     document.querySelectorAll('.koh-has-badge').forEach((el) => { el.removeClass('koh-has-badge'); el.style.removeProperty('--koh-badge-w'); });
     document.querySelectorAll('.koh-positioned').forEach((el) => el.removeClass('koh-positioned'));
-    document.querySelectorAll('.koh-pill').forEach((el) => {
-      el.removeClass('koh-pill');
-      el.style.removeProperty('--koh-pill-bg');
-      el.style.removeProperty('--koh-pill-fg');
-    });
+    document.querySelectorAll('.koh-pill').forEach((el) => this.clearPill(el));
     document.body.classList.remove('koh-pill-shape', 'koh-style-tint', 'koh-style-border', 'koh-style-stripe');
     for (const v of ['--koh-color', '--koh-today-color', '--koh-soon-color', '--koh-alpha']) document.body.style.removeProperty(v);
   }
@@ -334,7 +349,8 @@ module.exports = class BasesColors extends Plugin {
     for (const el of targets) {
       if (this.watched.has(el)) continue;
       const obs = new MutationObserver((muts) => this.onMutations(muts, el));
-      obs.observe(el, { childList: true, subtree: true });
+      // Text changes too, so a value typed into a table cell or the Properties panel is recolored
+      obs.observe(el, { childList: true, subtree: true, characterData: true });
       this.watched.set(el, obs);
     }
     // Check right away so a newly opened board is colored without waiting
@@ -353,21 +369,25 @@ module.exports = class BasesColors extends Plugin {
       if (isBadge(m.target) || (m.removedNodes.length === 0 && m.addedNodes.length > 0
         && [...m.addedNodes].every(isBadge))) continue;
       external = true;
-      const card = m.target.closest ? m.target.closest(ITEM_SEL) : null;
+      // A text change reports the text itself; look from the element holding it
+      const t = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      if (!t) continue;
+      const card = t.closest(ITEM_SEL);
       if (card) cards.add(card);
-      const pill = m.target.closest ? m.target.closest('.multi-select-pill, .value-list-element') : null;
+      const pill = t.closest(ANY_PILL);
       if (pill) pills.add(pill);
       for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
         if (n.matches(ITEM_SEL)) cards.add(n);
         else n.querySelectorAll(ITEM_SEL).forEach((c) => cards.add(c));
-        if (n.matches('.multi-select-pill, .value-list-element')) pills.add(n);
-        else n.querySelectorAll('.multi-select-pill, .value-list-element').forEach((x) => pills.add(x));
+        if (n.matches(ANY_PILL)) pills.add(n);
+        n.querySelectorAll(ANY_PILL).forEach((x) => pills.add(x));
       }
     }
     if (pills.size) {
-      const inProps = !!(this.boardInfo.get(el) || {}).props;
-      pills.forEach((x) => { if (x.matches(inProps ? PROP_PILL_SEL : PILL_SEL)) this.paintPill(x); });
+      const sel = (this.boardInfo.get(el) || {}).props ? PROP_PILL_SEL : PILL_SEL;
+      // A reused line can stop being a plain value (it now holds a link, say), so take its color off
+      pills.forEach((x) => { if (x.matches(sel)) this.paintPill(x); else if (x.classList.contains('koh-pill')) this.clearPill(x); });
     }
     if (cards.size) {
       const ctx = this.getContext();
@@ -516,8 +536,9 @@ module.exports = class BasesColors extends Plugin {
       if (!el.isShown()) continue;
       const where = this.where(el);
       el.querySelectorAll(ITEM_SEL).forEach((card) => this.checkCard(card, ctx, where));
-      const inProps = !!(this.boardInfo.get(el) || {}).props;
-      el.querySelectorAll(inProps ? PROP_PILL_SEL : PILL_SEL).forEach((x) => this.paintPill(x));
+      const sel = (this.boardInfo.get(el) || {}).props ? PROP_PILL_SEL : PILL_SEL;
+      el.querySelectorAll(sel).forEach((x) => this.paintPill(x));
+      el.querySelectorAll('.koh-pill').forEach((x) => { if (!x.matches(sel)) this.clearPill(x); });
     }
   }
 
@@ -527,9 +548,9 @@ module.exports = class BasesColors extends Plugin {
       const byProp = new Map();
       const any = new Map();
       for (const c of this.settings.pillColors || []) {
-        const v = String(c.value || '').trim().toLowerCase();
+        const v = valueKey(String(c.value || '').replace(/^#(?=\S)/, ''));
         if (!v || !c.color) continue;
-        const p = String(c.prop || '').trim().toLowerCase();
+        const p = propKey(c.prop);
         if (p) byProp.set(p + '|' + v, pillPaint(c.color)); else any.set(v, pillPaint(c.color));
       }
       this.pillMap = { byProp, any, auto: new Map() };
@@ -537,36 +558,45 @@ module.exports = class BasesColors extends Plugin {
     return this.pillMap;
   }
 
-  // Color one pill: a custom color for this property, then any property, then the automatic color
+  // Color one value: a custom color for this property, then any property, then the automatic color.
+  // Single values (not lists or tags) get an automatic color only when that option is on.
   paintPill(el) {
     const s = this.settings;
     let paint = null;
     const text = s.pillsEnabled ? pillText(el) : '';
-    if (text) {
+    const single = isSingle(el);
+    const holder = text ? (el.matches('[data-property], [data-property-key]') ? el : el.closest('[data-property], [data-property-key]')) : null;
+    const raw = holder ? (holder.getAttribute('data-property') || holder.getAttribute('data-property-key') || '') : '';
+    // File details (name, path, folder...) are not property values; leave card titles and file names alone
+    if (text && !(single && /^file\./i.test(raw))) {
       const m = this.getPillMap();
-      const v = text.toLowerCase();
-      const holder = el.closest('[data-property], [data-property-key]');
-      const prop = holder ? (holder.getAttribute('data-property') || holder.getAttribute('data-property-key') || '')
-        .replace(/^note\./, '').toLowerCase() : '';
+      const v = valueKey(text);
+      // Tags count as the "tags" property wherever they come from (note.tags or file.tags)
+      const prop = el.classList.contains('tag') ? 'tags' : propKey(raw);
       paint = (prop && m.byProp.get(prop + '|' + v)) || m.any.get(v) || null;
-      if (!paint && s.pillAuto) {
+      if (!paint && s.pillAuto && (!single || s.pillAutoSingle)) {
         if (!m.auto.has(text)) { const a = autoColor(text); m.auto.set(text, a && pillPaint(a)); }
         paint = m.auto.get(text);
       }
     }
-    // Only touch the pill when its colors actually change
+    // Only touch the value when its colors actually change
     const st = el.style;
     if (st.getPropertyValue('--koh-pill-bg') === (paint ? paint.bg : '') &&
       st.getPropertyValue('--koh-pill-fg') === (paint ? paint.fg : '')) return;
     if (paint) {
       el.addClass('koh-pill');
+      if (single) el.addClass('koh-pill-single');
       st.setProperty('--koh-pill-bg', paint.bg);
       st.setProperty('--koh-pill-fg', paint.fg);
     } else {
-      el.removeClass('koh-pill');
-      el.style.removeProperty('--koh-pill-bg');
-      el.style.removeProperty('--koh-pill-fg');
+      this.clearPill(el);
     }
+  }
+
+  clearPill(el) {
+    el.removeClass('koh-pill', 'koh-pill-single');
+    el.style.removeProperty('--koh-pill-bg');
+    el.style.removeProperty('--koh-pill-fg');
   }
 
   // Color one card/row (Kanban card, Cards card, table row or list item) and give it its badge
@@ -1130,8 +1160,12 @@ class KohSettingTab extends PluginSettingTab {
     const pl = pillsBody.createDiv({ cls: 'koh-group' });
     new Setting(pl)
       .setName('Automatic colors')
-      .setDesc('Every value gets its own color, always the same for the same value.')
+      .setDesc('Every list value and tag gets its own color, always the same for the same value.')
       .addToggle((t) => t.setValue(s.pillAuto).onChange((v) => { s.pillAuto = v; save(); }));
+    new Setting(pl)
+      .setName('Automatic colors for single values')
+      .setDesc('Also give single text values (a Text property rather than a List) an automatic color. Custom colors below always apply to them.')
+      .addToggle((t) => t.setValue(!!s.pillAutoSingle).onChange((v) => { s.pillAutoSingle = v; save(); }));
     s.pillColors.forEach((c, i) => {
       const row = pl.createDiv({ cls: 'setting-item koh-row' });
       this.propInput(row, c, lookups, 'Any property');
