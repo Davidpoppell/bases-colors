@@ -95,6 +95,27 @@ body.koh-style-stripe .bases-list-item.koh-hl { box-shadow: inset 4px 0 0 var(--
   display: inline-flex; align-items: center; line-height: 1.4;
   padding: 1px 8px; border-radius: var(--pill-radius, 12px); margin: 0 4px 4px 0;
 }
+/* Tags, which Bases draws as tag links: recolor through the theme's tag variables too */
+a.tag.koh-pill {
+  --tag-background: var(--koh-pill-bg); --tag-background-hover: var(--koh-pill-bg);
+  --tag-color: var(--koh-pill-fg); --tag-color-hover: var(--koh-pill-fg);
+  background-color: var(--koh-pill-bg) !important;
+  color: var(--koh-pill-fg) !important;
+}
+/* Single values (a Text property): the text sits straight in its line or cell, so shape it like a pill.
+   While you edit one in a table or the Properties panel it goes back to plain text. */
+.koh-pill-single.koh-pill:not(:focus) {
+  background-color: var(--koh-pill-bg) !important;
+  color: var(--koh-pill-fg) !important;
+}
+.koh-pill-single.koh-pill {
+  max-width: fit-content;
+  padding-inline: 8px;
+  border-radius: var(--pill-radius, 12px);
+}
+.bases-cards-line.koh-pill-single.koh-pill,
+.bases-kanban-card-line.koh-pill-single.koh-pill { display: block; }
+.bases-rendered-value.koh-pill-single.koh-pill { display: inline-block; }
 /* Compact pill shape */
 body.koh-pill-shape .multi-select-pill.koh-pill {
   --pill-padding-x: 0px;
@@ -102,6 +123,7 @@ body.koh-pill-shape .multi-select-pill.koh-pill {
 }
 body.koh-pill-shape .multi-select-pill.koh-pill .multi-select-pill-content { line-height: 1 !important; }
 body.koh-pill-shape .value-list-element.koh-pill { padding: 2px 6px; border-radius: 4px; }
+body.koh-pill-shape .koh-pill-single.koh-pill { padding-inline: 6px; border-radius: 4px; }
 
 /* ---------- Settings screen ---------- */
 .koh-greeting { font-size: var(--font-ui-medium); color: var(--text-muted); margin: 0 4px 14px; }

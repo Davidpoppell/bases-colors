@@ -24,8 +24,8 @@ Small pills in the corner of each card (or at the end of each table row).
 - **Custom badges.** Show your own text or emoji when a property matches, for example `Priority is High` → ❗️, or `Status is Waiting` → ⏳. Each badge can be plain or colored.
 
 ### Property/tag colors
-- **Automatic colors.** Every property value (like a client or owner) gets its own color, always the same for the same value.
-- **Custom colors.** Pick a color for any value, for one property or for all of them.
+- **Automatic colors.** Every list value and tag (like a client or owner) gets its own color, always the same for the same value. Single text values can get automatic colors too, if you turn that on.
+- **Custom colors.** Pick a color for any value, for one property or for all of them. They work on List and Text properties and on tags, and ignore capitalization and emoji like rules do.
 - **Everywhere.** Values are colored in every Bases view and, optionally, in the Properties panel at the top of notes.
 
 ### Color picker
@@ -60,7 +60,8 @@ Numbers and dates compare as numbers and dates; text comparisons ignore capitali
 ### Property/tag colors
 | Setting | What it does |
 |---|---|
-| Automatic colors | Give every value its own color. |
+| Automatic colors | Give every list value and tag its own color. |
+| Automatic colors for single values | Also give single text values (a Text property rather than a List) an automatic color. Off by default, so long text like descriptions stays plain. |
 | Custom colors | A color for a specific value, for one property or any property. |
 | Color properties inside notes | Also color values in the Properties panel at the top of notes. |
 | Compact pill shape | Tighter padding and corners. Off: your theme's default pill shape. |
